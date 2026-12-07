@@ -27,6 +27,13 @@ async def main():
     code = await ipc.terminate()
 ```
 
+A worker that starts its bundle again in place, such as after a change during development, signals each such start once it's ready, and `ipc.reloads()` yields `None` for each of them until the handle closes. An app can use it to set up again the state it kept in the bundle:
+
+```python
+async for _ in ipc.reloads():
+    await subscribe(ipc)
+```
+
 Any object with `async read()`, returning `b""` once the transport has ended, and `async write(data)` can be wrapped, such as a `Sidecar` from [bare-sidecar-python](https://github.com/holepunchto/bare-sidecar-python).
 
 Whoever wraps a transport must call `ipc.exited(code, signal)` once the worker exits, such as when the process of a sidecar exits. A transport that ends without the worker saying why is held back until then, so that reads and `ready` fail with the exit code or signal instead of ending cleanly. A transport that fails waits up to `grace` for the exit in the same way, and the worker is killed if it doesn't come.

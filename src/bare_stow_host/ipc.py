@@ -95,6 +95,7 @@ class IPC:
         self._grace = grace
         self._decoder = FrameDecoder()
         self._data = asyncio.Queue()
+        self._reloads = asyncio.Queue()
         self._writing = asyncio.Lock()
         self._ready = loop.create_future()
         self._closed = loop.create_future()
@@ -161,6 +162,18 @@ class IPC:
     async def _chunks(self):
         while chunk := await self.read():
             yield chunk
+
+    async def reloads(self):
+        """Yield ``None`` each time the worker has started its bundle again in
+        place and is ready, such as after a change during development, until
+        the handle closes.
+
+        The first start of the bundle is signaled by ``ready`` instead.
+        """
+        while await self._reloads.get() is not _END:
+            yield None
+
+        self._reloads.put_nowait(_END)
 
     async def write(self, data):
         """Write ``data`` to the worker as user data.
@@ -330,6 +343,8 @@ class IPC:
 
         if kind == "ready":
             self._settle_ready()
+        elif kind == "reload":
+            self._reloads.put_nowait(None)
         elif kind == "exit":
             self._on_exit(message.get("code"))
         elif kind == "error":
@@ -362,6 +377,7 @@ class IPC:
             WorkerError("Worker closed before ready", code="WORKER_CLOSED")
         )
         self._data.put_nowait(_END)
+        self._reloads.put_nowait(_END)
 
     def _fail(self, error):
         if self._error is not None:
@@ -370,6 +386,7 @@ class IPC:
         self._error = error
         self._settle_ready(error)
         self._data.put_nowait(error)
+        self._reloads.put_nowait(_END)
         self._spawn(self.close())
 
     def _settle_ready(self, error=None):

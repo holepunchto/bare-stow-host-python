@@ -192,6 +192,52 @@ def test_carries_user_data():
     assert run(body()) == (b"payload", b"reply", b"", "WORKER_CLOSED")
 
 
+def test_yields_each_reload_until_closed():
+    async def body():
+        left, right = pair()
+        ipc = wrap(left)
+        worker = Worker(right)
+
+        await worker.send("ready")
+        await ipc.ready
+
+        reloads = ipc.reloads()
+
+        await worker.send("reload")
+        first = await anext(reloads)
+
+        await worker.send("reload")
+        second = await anext(reloads)
+
+        await worker.send("exit", code=0)
+        await worker.close()
+
+        return first, second, [reload async for reload in reloads]
+
+    assert run(body()) == (None, None, [])
+
+
+def test_ends_reloads_when_the_worker_fails():
+    async def body():
+        left, right = pair()
+        ipc = wrap(left)
+        worker = Worker(right)
+        closing = asyncio.ensure_future(close_on_terminate(worker))
+
+        await worker.send("ready")
+        await ipc.ready
+
+        await worker.send("error", message="boom")
+
+        reloads = [reload async for reload in ipc.reloads()]
+
+        await closing
+
+        return reloads
+
+    assert run(body()) == []
+
+
 def test_terminate_resolves_to_the_exit_code():
     async def body():
         left, right = pair()
